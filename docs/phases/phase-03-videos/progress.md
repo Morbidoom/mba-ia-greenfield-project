@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 4/10 completed
+**SIs:** 5/10 completed
 
 ### SI-03.1 — Dependências, namespaces de configuração e infraestrutura no Compose
 - **Status:** completed
@@ -24,9 +24,9 @@
 - **Observations:** `@nestjs/bullmq@12.1.0` (installed in /plan-resolve) is ESM-only and broke Jest with `SyntaxError: Unexpected token 'export'`; replaced by the CommonJS `@nestjs/bullmq@^11.0.5` (same API, supports `bullmq@^6`). `bullmq@6` no longer bundles a Redis client — added `ioredis@^5.11.1`. Recorded as a `**Revisions:**` entry on TD-01 and in `library-refs.md`/`context.md` (the SI-03.1 action text keeps the original pin as planned).
 
 ### SI-03.5 — Pré-cadastro do vídeo e handshake do upload
-- **Status:** pending
-- **Tests:** —
-- **Observations:** —
+- **Status:** completed
+- **Tests:** 24/24 passing (video-slug.util.spec: 3 unit; videos.service.spec: 10 unit — part count, draft, slug retry, multipart compensation, max attempts, no channel, re-sign order/ownership/status/range; videos.service.integration-spec: 3 — real DB + MinIO, real PUT to the returned URL; videos.e2e-spec: 8 — 201 draft, 160 parts for 10 GiB, 400 size/type, 401, re-sign 200 + real PUT, 404 other user, 400 out of range); full suite 180 unit/integration + 60 e2e green
+- **Observations:** `InvalidUploadPartsException` (planned for SI-03.6) was needed here already for out-of-range part numbers. Added `src/common/database/pg-errors.ts` (`isUniqueViolationOn`) for the slug retry instead of copying the private helper of `ChannelsService` (left untouched — out of scope). Response mapping lives in `video-response.mapper.ts` so service results are DTOs. Test helper `src/test/factories.ts` creates a confirmed user + channel; e2e logs in through the real `POST /auth/login`. Found that `npm run test:e2e` did not pass `--runInBand` although `nestjs-project/CLAUDE.md` says it is "already configured": with two DB-heavy e2e suites running in parallel, `cleanAllTables` of one suite deleted users of the other (intermittent 500 on login). Added `--runInBand` to the script, matching the documented convention.
 
 ### SI-03.6 — Conclusão do upload e enfileiramento do processamento
 - **Status:** pending
