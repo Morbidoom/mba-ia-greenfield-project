@@ -76,3 +76,13 @@ export class InvalidUploadPartsException extends DomainException {
     );
   }
 }
+
+export class UploadSizeMismatchException extends DomainException {
+  constructor() {
+    super(
+      'UPLOAD_SIZE_MISMATCH',
+      422,
+      'Uploaded file size does not match the declared size',
+    );
+  }
+}

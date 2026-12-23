@@ -1,3 +1,5 @@
+import { S3ServiceException } from '@aws-sdk/client-s3';
+import { getQueueToken } from '@nestjs/bullmq';
 import { Test } from '@nestjs/testing';
 import { getRepositoryToken } from '@nestjs/typeorm';
 import { QueryFailedError } from 'typeorm';
@@ -5,10 +7,15 @@ import { ChannelsService } from '../channels/channels.service';
 import {
   ChannelNotFoundException,
   InvalidUploadPartsException,
+  UploadSizeMismatchException,
   VideoNotFoundException,
   VideoUploadNotPendingException,
 } from '../common/exceptions/domain.exception';
 import { StorageService } from '../storage/storage.service';
+import {
+  VIDEO_PROCESS_JOB,
+  VIDEO_PROCESSING_QUEUE,
+} from '../video-processing/video-processing.constants';
 import { Video, VideoStatus } from './entities/video.entity';
 import { UPLOAD_PART_SIZE_BYTES } from './videos.constants';
 import { partCountFor, VideosService } from './videos.service';
@@ -53,6 +60,7 @@ describe('VideosService', () => {
   let repo: { create: jest.Mock; save: jest.Mock; findOne: jest.Mock };
   let channels: { findByUserId: jest.Mock };
   let storage: Record<string, jest.Mock | number>;
+  let queue: { add: jest.Mock };
 
   beforeEach(async () => {
     repo = {
@@ -67,8 +75,12 @@ describe('VideosService', () => {
       presignUploadParts: jest.fn((_k: string, _u: string, nums: number[]) =>
         Promise.resolve(nums.map((n) => ({ part_number: n, url: `u${n}` }))),
       ),
+      completeMultipartUpload: jest.fn().mockResolvedValue(undefined),
+      getObjectSize: jest.fn(),
+      deleteObject: jest.fn().mockResolvedValue(undefined),
       presignedUrlExpirationSeconds: 3600,
     };
+    queue = { add: jest.fn().mockResolvedValue({ id: 'job' }) };
 
     const moduleRef = await Test.createTestingModule({
       providers: [
@@ -76,6 +88,7 @@ describe('VideosService', () => {
         { provide: getRepositoryToken(Video), useValue: repo },
         { provide: ChannelsService, useValue: channels },
         { provide: StorageService, useValue: storage },
+        { provide: getQueueToken(VIDEO_PROCESSING_QUEUE), useValue: queue },
       ],
     }).compile();
     service = moduleRef.get(VideosService);
@@ -206,6 +219,123 @@ describe('VideosService', () => {
       await expect(
         service.presignUploadParts(USER_ID, 'slug', [2]),
       ).rejects.toBeInstanceOf(InvalidUploadPartsException);
+    });
+  });
+
+  describe('completeUpload', () => {
+    const parts = [
+      { part_number: 2, etag: '"b"' },
+      { part_number: 1, etag: '"a"' },
+    ];
+
+    beforeEach(() => {
+      repo.findOne.mockResolvedValue(
+        makeVideo({ size_bytes: UPLOAD_PART_SIZE_BYTES + 10 }),
+      );
+      (storage.getObjectSize as jest.Mock).mockResolvedValue(
+        UPLOAD_PART_SIZE_BYTES + 10,
+      );
+    });
+
+    it('should complete the upload, move to processing and enqueue the job', async () => {
+      const result = await service.completeUpload(USER_ID, 'slug', parts);
+
+      expect(storage.completeMultipartUpload).toHaveBeenCalledWith(
+        'videos/video-1/original',
+        'upload-1',
+        [
+          { partNumber: 2, etag: '"b"' },
+          { partNumber: 1, etag: '"a"' },
+        ],
+      );
+      expect(result.status).toBe(VideoStatus.PROCESSING);
+      expect(repo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: VideoStatus.PROCESSING,
+          upload_id: null,
+        }),
+      );
+      expect(queue.add).toHaveBeenCalledWith(
+        VIDEO_PROCESS_JOB,
+        { videoId: 'video-1' },
+        expect.objectContaining({
+          jobId: 'video-process-video-1',
+          attempts: 3,
+        }),
+      );
+    });
+
+    it('should reject a part number beyond the part count', async () => {
+      await expect(
+        service.completeUpload(USER_ID, 'slug', [
+          { part_number: 3, etag: '"c"' },
+        ]),
+      ).rejects.toBeInstanceOf(InvalidUploadPartsException);
+      expect(storage.completeMultipartUpload).not.toHaveBeenCalled();
+    });
+
+    it('should translate a storage InvalidPart error', async () => {
+      (storage.completeMultipartUpload as jest.Mock).mockRejectedValue(
+        new S3ServiceException({
+          name: 'InvalidPart',
+          $fault: 'client',
+          $metadata: {},
+        }),
+      );
+
+      await expect(
+        service.completeUpload(USER_ID, 'slug', parts),
+      ).rejects.toBeInstanceOf(InvalidUploadPartsException);
+      expect(queue.add).not.toHaveBeenCalled();
+    });
+
+    it('should propagate unexpected storage errors as they are', async () => {
+      const failure = new Error('network');
+      (storage.completeMultipartUpload as jest.Mock).mockRejectedValue(failure);
+
+      await expect(service.completeUpload(USER_ID, 'slug', parts)).rejects.toBe(
+        failure,
+      );
+    });
+
+    it('should mark the video failed and delete the object on size mismatch', async () => {
+      (storage.getObjectSize as jest.Mock).mockResolvedValue(5);
+
+      await expect(
+        service.completeUpload(USER_ID, 'slug', parts),
+      ).rejects.toBeInstanceOf(UploadSizeMismatchException);
+      expect(storage.deleteObject).toHaveBeenCalledWith(
+        'videos/video-1/original',
+      );
+      expect(repo.save).toHaveBeenCalledWith(
+        expect.objectContaining({
+          status: VideoStatus.FAILED,
+          processing_error: expect.stringContaining('does not match'),
+        }),
+      );
+      expect(queue.add).not.toHaveBeenCalled();
+    });
+
+    it('should reject completing a video that is not a draft', async () => {
+      repo.findOne.mockResolvedValue(
+        makeVideo({ status: VideoStatus.PROCESSING, upload_id: null }),
+      );
+
+      await expect(
+        service.completeUpload(USER_ID, 'slug', parts),
+      ).rejects.toBeInstanceOf(VideoUploadNotPendingException);
+    });
+
+    it('should mark the video failed when the job cannot be enqueued', async () => {
+      const failure = new Error('redis down');
+      queue.add.mockRejectedValue(failure);
+
+      await expect(service.completeUpload(USER_ID, 'slug', parts)).rejects.toBe(
+        failure,
+      );
+      expect(repo.save).toHaveBeenLastCalledWith(
+        expect.objectContaining({ status: VideoStatus.FAILED }),
+      );
     });
   });
 });

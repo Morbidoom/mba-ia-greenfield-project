@@ -1,7 +1,9 @@
 import { randomBytes } from 'crypto';
+import { getQueueToken } from '@nestjs/bullmq';
 import { ConfigModule } from '@nestjs/config';
 import { Test, TestingModule } from '@nestjs/testing';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { Queue } from 'bullmq';
 import { DataSource } from 'typeorm';
 import { RefreshToken } from '../auth/entities/refresh-token.entity';
 import { VerificationToken } from '../auth/entities/verification-token.entity';
@@ -16,6 +18,10 @@ import {
 } from '../test/create-test-data-source';
 import { createUserWithChannel, TestOwner } from '../test/factories';
 import { User } from '../users/entities/user.entity';
+import {
+  VIDEO_PROCESSING_QUEUE,
+  videoProcessJobId,
+} from '../video-processing/video-processing.constants';
 import { Video, VideoStatus } from './entities/video.entity';
 import { VideosModule } from './videos.module';
 import { VideosService } from './videos.service';
@@ -27,6 +33,7 @@ describe('VideosService (integration)', () => {
   let dataSource: DataSource;
   let service: VideosService;
   let storage: StorageService;
+  let queue: Queue;
   let owner: TestOwner;
 
   beforeAll(async () => {
@@ -44,9 +51,11 @@ describe('VideosService (integration)', () => {
     dataSource = moduleRef.get(DataSource);
     service = moduleRef.get(VideosService);
     storage = moduleRef.get(StorageService);
+    queue = moduleRef.get(getQueueToken(VIDEO_PROCESSING_QUEUE));
   });
 
   afterAll(async () => {
+    await queue.obliterate({ force: true });
     await cleanAllTables(dataSource);
     await moduleRef.close();
   });
@@ -102,5 +111,31 @@ describe('VideosService (integration)', () => {
     await expect(
       service.presignUploadParts(intruder.user.id, video.slug, [1]),
     ).rejects.toBeInstanceOf(VideoNotFoundException);
+  });
+
+  it('should complete a real upload, move to processing and enqueue the job', async () => {
+    const { video, upload } = await service.createDraft(owner.user.id, dto);
+    const put = await fetch(upload.parts[0].url, {
+      method: 'PUT',
+      body: new Uint8Array(randomBytes(dto.size_bytes)),
+    });
+
+    const result = await service.completeUpload(owner.user.id, video.slug, [
+      { part_number: 1, etag: put.headers.get('etag')! },
+    ]);
+
+    expect(result.status).toBe(VideoStatus.PROCESSING);
+    const row = await dataSource
+      .getRepository(Video)
+      .findOneByOrFail({ id: video.id });
+    expect(row.status).toBe(VideoStatus.PROCESSING);
+    expect(row.upload_id).toBeNull();
+    await expect(storage.getObjectSize(row.storage_key)).resolves.toBe(
+      dto.size_bytes,
+    );
+    const job = await queue.getJob(videoProcessJobId(video.id));
+    expect(job?.data).toEqual({ videoId: video.id });
+
+    await storage.deleteObject(row.storage_key);
   });
 });

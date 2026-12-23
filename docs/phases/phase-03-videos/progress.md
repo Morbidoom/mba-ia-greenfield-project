@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 5/10 completed
+**SIs:** 6/10 completed
 
 ### SI-03.1 — Dependências, namespaces de configuração e infraestrutura no Compose
 - **Status:** completed
@@ -29,9 +29,9 @@
 - **Observations:** `InvalidUploadPartsException` (planned for SI-03.6) was needed here already for out-of-range part numbers. Added `src/common/database/pg-errors.ts` (`isUniqueViolationOn`) for the slug retry instead of copying the private helper of `ChannelsService` (left untouched — out of scope). Response mapping lives in `video-response.mapper.ts` so service results are DTOs. Test helper `src/test/factories.ts` creates a confirmed user + channel; e2e logs in through the real `POST /auth/login`. Found that `npm run test:e2e` did not pass `--runInBand` although `nestjs-project/CLAUDE.md` says it is "already configured": with two DB-heavy e2e suites running in parallel, `cleanAllTables` of one suite deleted users of the other (intermittent 500 on login). Added `--runInBand` to the script, matching the documented convention.
 
 ### SI-03.6 — Conclusão do upload e enfileiramento do processamento
-- **Status:** pending
-- **Tests:** —
-- **Observations:** —
+- **Status:** completed
+- **Tests:** 17 new passing (videos.service.spec: 7 unit — complete + enqueue with deterministic jobId, part out of range, `InvalidPart` translation, unexpected error propagation, size mismatch → failed + object deleted, not draft, enqueue failure → failed; videos.service.integration-spec: 1 — real upload/complete in MinIO + job in Redis; videos.e2e-spec: 5 — 202 + job, 409 twice, 400 bad ETag, 422 size mismatch → `failed`, 400 empty parts); full suite green
+- **Observations:** Added a compensation not spelled out in the plan: if enqueuing fails after the video was saved as `processing`, it is marked `failed` ("Could not enqueue the processing job") — otherwise nothing would ever move it out of `processing`. Tests obliterate the test-prefixed queue in `afterAll` because no worker consumes it until SI-03.8.
 
 ### SI-03.7 — Adaptador FFmpeg (ffprobe e extração de frame)
 - **Status:** pending

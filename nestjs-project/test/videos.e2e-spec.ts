@@ -1,16 +1,22 @@
 import { randomBytes } from 'crypto';
 import * as argon2 from 'argon2';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
+import { getQueueToken } from '@nestjs/bullmq';
 import { Test } from '@nestjs/testing';
 import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
 import request from 'supertest';
 import { App } from 'supertest/types';
+import { Queue } from 'bullmq';
 import { DataSource } from 'typeorm';
 import { AppModule } from '../src/app.module';
 import { DomainExceptionFilter } from '../src/common/filters/domain-exception.filter';
 import { ValidationExceptionFilter } from '../src/common/filters/validation-exception.filter';
 import { cleanAllTables } from '../src/test/create-test-data-source';
 import { createUserWithChannel } from '../src/test/factories';
+import {
+  VIDEO_PROCESSING_QUEUE,
+  videoProcessJobId,
+} from '../src/video-processing/video-processing.constants';
 import { Video, VideoStatus } from '../src/videos/entities/video.entity';
 import { MAX_VIDEO_SIZE_BYTES } from '../src/videos/videos.constants';
 
@@ -20,6 +26,7 @@ describe('Videos (e2e)', () => {
   let app: INestApplication<App>;
   let dataSource: DataSource;
   let throttlerStorage: ThrottlerStorageService;
+  let queue: Queue;
 
   beforeAll(async () => {
     const moduleFixture = await Test.createTestingModule({
@@ -43,9 +50,11 @@ describe('Videos (e2e)', () => {
     dataSource = moduleFixture.get(DataSource);
     throttlerStorage =
       moduleFixture.get<ThrottlerStorageService>(ThrottlerStorage);
+    queue = moduleFixture.get(getQueueToken(VIDEO_PROCESSING_QUEUE));
   });
 
   afterAll(async () => {
+    await queue.obliterate({ force: true });
     await cleanAllTables(dataSource);
     await app.close();
   });
@@ -73,6 +82,27 @@ describe('Videos (e2e)', () => {
       .post('/videos')
       .set('Authorization', `Bearer ${token}`)
       .send(body);
+  }
+
+  /** PUTs `bytes` to the single presigned part URL and returns its ETag. */
+  async function uploadSinglePart(url: string, bytes: Buffer): Promise<string> {
+    const res = await fetch(url, {
+      method: 'PUT',
+      body: new Uint8Array(bytes),
+    });
+    expect(res.status).toBe(200);
+    return res.headers.get('etag')!;
+  }
+
+  function completeUpload(
+    token: string,
+    slug: string,
+    parts: { part_number: number; etag: string }[],
+  ) {
+    return request(app.getHttpServer())
+      .post(`/videos/${slug}/upload/complete`)
+      .set('Authorization', `Bearer ${token}`)
+      .send({ parts });
   }
 
   const validBody = (sizeBytes = 4096) => ({
@@ -194,6 +224,90 @@ describe('Videos (e2e)', () => {
         .expect(400);
 
       expect(res.body.error).toBe('INVALID_UPLOAD_PARTS');
+    });
+  });
+
+  describe('POST /videos/:slug/upload/complete', () => {
+    it('should complete the upload, answer 202 processing and enqueue the job', async () => {
+      const token = await loginAsNewUser();
+      const created = await startUpload(token, validBody()).expect(201);
+      const etag = await uploadSinglePart(
+        created.body.upload.parts[0].url,
+        randomBytes(4096),
+      );
+
+      const res = await completeUpload(token, created.body.video.slug, [
+        { part_number: 1, etag },
+      ]).expect(202);
+
+      expect(res.body.status).toBe(VideoStatus.PROCESSING);
+      const job = await queue.getJob(videoProcessJobId(created.body.video.id));
+      expect(job?.data).toEqual({ videoId: created.body.video.id });
+    });
+
+    it('should answer 409 when the upload was already completed', async () => {
+      const token = await loginAsNewUser();
+      const created = await startUpload(token, validBody()).expect(201);
+      const etag = await uploadSinglePart(
+        created.body.upload.parts[0].url,
+        randomBytes(4096),
+      );
+      await completeUpload(token, created.body.video.slug, [
+        { part_number: 1, etag },
+      ]).expect(202);
+
+      const res = await completeUpload(token, created.body.video.slug, [
+        { part_number: 1, etag },
+      ]).expect(409);
+
+      expect(res.body.error).toBe('VIDEO_UPLOAD_NOT_PENDING');
+    });
+
+    it('should answer 400 INVALID_UPLOAD_PARTS for a wrong ETag', async () => {
+      const token = await loginAsNewUser();
+      const created = await startUpload(token, validBody()).expect(201);
+      await uploadSinglePart(
+        created.body.upload.parts[0].url,
+        randomBytes(4096),
+      );
+
+      const res = await completeUpload(token, created.body.video.slug, [
+        { part_number: 1, etag: '"00000000000000000000000000000000"' },
+      ]).expect(400);
+
+      expect(res.body.error).toBe('INVALID_UPLOAD_PARTS');
+    });
+
+    it('should answer 422 and mark the video failed when the size differs', async () => {
+      const token = await loginAsNewUser();
+      const created = await startUpload(token, validBody(4096)).expect(201);
+      const etag = await uploadSinglePart(
+        created.body.upload.parts[0].url,
+        randomBytes(1000),
+      );
+
+      const res = await completeUpload(token, created.body.video.slug, [
+        { part_number: 1, etag },
+      ]).expect(422);
+
+      expect(res.body.error).toBe('UPLOAD_SIZE_MISMATCH');
+      const row = await dataSource
+        .getRepository(Video)
+        .findOneByOrFail({ id: created.body.video.id });
+      expect(row.status).toBe(VideoStatus.FAILED);
+    });
+
+    it('should answer 400 VALIDATION_ERROR without parts', async () => {
+      const token = await loginAsNewUser();
+      const created = await startUpload(token, validBody()).expect(201);
+
+      const res = await completeUpload(
+        token,
+        created.body.video.slug,
+        [],
+      ).expect(400);
+
+      expect(res.body.error).toBe('VALIDATION_ERROR');
     });
   });
 });
