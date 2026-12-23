@@ -1,0 +1,16 @@
+import { registerAs } from '@nestjs/config';
+
+export default registerAs('storage', () => ({
+  /** Endpoint reachable inside the Docker network (API and worker). */
+  endpoint: process.env.S3_ENDPOINT || 'http://minio:9000',
+  /** Endpoint reachable by clients; used only to sign URLs handed out. */
+  publicEndpoint: process.env.S3_PUBLIC_ENDPOINT || 'http://localhost:9000',
+  region: process.env.S3_REGION || 'us-east-1',
+  accessKey: process.env.S3_ACCESS_KEY!,
+  secretKey: process.env.S3_SECRET_KEY!,
+  bucket: process.env.S3_BUCKET || 'streamtube-videos',
+  presignedUrlExpirationSeconds: parseInt(
+    process.env.S3_PRESIGNED_URL_EXPIRATION_SECONDS || '3600',
+    10,
+  ),
+}));

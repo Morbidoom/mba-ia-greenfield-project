@@ -62,6 +62,9 @@ docker compose down
 npm run start:dev                        # Dev server with hot-reload
 npm run build                            # Compile to dist/
 npm run start:prod                       # Run compiled build
+npm run start:worker:dev                 # Video worker in watch mode (the `video-worker` service already runs it)
+npm run start:worker                     # Run the compiled worker (dist/worker.js)
+npm run openapi:export                   # Regenerate openapi.json
 
 npm test                                 # Unit tests
 npm run test:watch                       # Unit tests in watch mode
@@ -78,6 +81,9 @@ npm run format                           # Prettier formatting
 ```bash
 docker compose ps
 docker compose logs nestjs-api
+docker compose logs video-worker         # expect "Video worker started"
+docker compose exec redis redis-cli ping
+curl http://localhost:9000/minio/health/live
 docker compose exec db pg_isready -U streamtube
 curl http://localhost:3000
 ```
@@ -99,7 +105,7 @@ During active development, run only the tests related to the file being changed 
 
 Commands that never exit (dev server, watch modes) must be run in background in the Bash tool — otherwise the agent blocks indefinitely waiting for the process to return.
 
-This applies to: `start:dev`, `start:prod`, `test:watch`, and any other persistent process.
+This applies to: `start:dev`, `start:prod`, `start:worker`, `start:worker:dev`, `test:watch`, and any other persistent process.
 
 ## Test Type Selection
 
@@ -119,7 +125,7 @@ Conventions for **how to write** each kind of test (mocking patterns, AAA struct
 
 These settings are required in `package.json` (jest config) and `test/jest-e2e.json` for the project's tests to work correctly:
 
-- `setupFiles: ["dotenv/config"]` — without this, `.env` is not loaded inside the Jest process. `DB_HOST`, `JWT_SECRET`, etc. fall back to undefined or to the host's `localhost`, breaking container-to-container DNS.
+- `setupFiles: ["dotenv/config", "<rootDir>/test/jest-env.ts"]` (e2e: `<rootDir>/../src/test/jest-env.ts`) — `jest-env.ts` points tests at their own queue prefix (`streamtube-test`) and bucket (`streamtube-videos-test`) and signs presigned URLs with the internal endpoint, so tests never touch the dev queue/bucket and the `video-worker` container never consumes test jobs. Without `dotenv/config`, `.env` is not loaded inside the Jest process. `DB_HOST`, `JWT_SECRET`, etc. fall back to undefined or to the host's `localhost`, breaking container-to-container DNS.
 - `testRegex: '.*\\.(spec|integration-spec)\\.ts$'` — covers both unit (`*.spec.ts`) and integration (`*.integration-spec.ts`) suffixes.
 
 Do not add new test-file suffixes; if a new test type is needed, update the regex deliberately.
@@ -159,3 +165,37 @@ NestJS with standard module structure. Source lives in `src/`, compiled output i
 ## REST Conventions
 
 This is a RESTful API. All endpoints must follow standard REST conventions — correct HTTP methods, proper status codes, plural resource nouns, and consistent URL structure. Details are enforced via rules on controller files.
+
+## Videos and Processing
+
+Phase 03 (see `docs/phases/phase-03-videos/` and `docs/decisions/technical-decisions-phase-03-videos.md`).
+
+**Modules**
+- `src/storage/` — `StorageService` (AWS SDK v3). Two S3 clients: internal (`S3_ENDPOINT`, used by API and worker) and public (`S3_PUBLIC_ENDPOINT`, used only to sign URLs handed to clients). Creates the bucket on boot. Object keys come from `STORAGE_KEYS` (`videos/{id}/original`, `videos/{id}/thumbnail.jpg`).
+- `src/queue/` — `QueueModule`: `BullModule.forRootAsync` with Redis connection and prefix from `queue.config.ts`.
+- `src/videos/` — HTTP API: draft creation, presigned multipart upload, completion, public reads.
+- `src/video-processing/` — `VideoProcessingProcessor` (BullMQ `WorkerHost`) + `MediaProbeService` (`ffprobe`/`ffmpeg` via `execFile` on an internal presigned URL). Loaded only by the worker.
+- `src/worker.ts` + `src/worker.module.ts` — standalone Nest application context for the worker (no HTTP). Built with `tsconfig.worker.json`.
+- `src/database/typeorm-options.ts` — TypeORM options shared by `AppModule` and `WorkerModule`.
+
+**Endpoints** (`VIDEO_ROUTES` in `videos.constants.ts`)
+
+| Method + path                        | Auth       | Result |
+|--------------------------------------|------------|--------|
+| `POST /videos`                       | JWT        | `201` draft + presigned part URLs (max 10 GiB, 64 MiB parts) |
+| `POST /videos/:slug/upload/parts`    | JWT, owner | `200` new presigned part URLs |
+| `POST /videos/:slug/upload/complete` | JWT, owner | `202` → status `processing`, job queued |
+| `GET /videos/:slug`                  | public*    | `200` metadata |
+| `GET /videos/:slug/stream`           | public     | `302` to presigned GET (storage answers `206` to `Range`) |
+| `GET /videos/:slug/download`         | public     | `302` with `Content-Disposition: attachment` |
+| `GET /videos/:slug/thumbnail`        | public     | `302` to the JPEG |
+
+\*Non-`ready` videos are visible only to the owner; `@Public()` routes still decode a valid Bearer token (optional auth in `JwtAuthGuard`). Assets return `404` until the video is `ready`.
+
+**Lifecycle:** `draft → processing → ready | failed`. Job `video.process` on queue `video-processing`, `jobId = video-process-{videoId}`, 3 attempts with exponential backoff (5 s). A file FFprobe cannot read throws `UnrecoverableError` (no retries) and marks the video `failed`; the last failed attempt also marks it `failed`. Processing is idempotent (updates only while status is `processing`).
+
+**Rules**
+- Never stream video bytes through the API — use presigned URLs.
+- Never use `:` in a BullMQ custom job id (BullMQ rejects it).
+- `@nestjs/bullmq` is pinned to `^11` (v12 is ESM-only and breaks Jest); `ioredis` must stay a direct dependency.
+- Media tests use `test/fixtures/sample.mp4` (2 s, 320x240, h264/aac). `test/videos.e2e-spec.ts` boots `WorkerModule` in-process to run the full upload → processing → stream flow against real MinIO, Redis and FFmpeg.
