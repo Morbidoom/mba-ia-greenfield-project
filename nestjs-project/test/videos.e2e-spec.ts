@@ -4,7 +4,7 @@ import { join } from 'path';
 import * as argon2 from 'argon2';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { getQueueToken } from '@nestjs/bullmq';
-import { Test } from '@nestjs/testing';
+import { Test, TestingModule } from '@nestjs/testing';
 import { ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler';
 import request from 'supertest';
 import { App } from 'supertest/types';
@@ -23,6 +23,7 @@ import {
 } from '../src/video-processing/video-processing.constants';
 import { Video, VideoStatus } from '../src/videos/entities/video.entity';
 import { MAX_VIDEO_SIZE_BYTES } from '../src/videos/videos.constants';
+import { WorkerModule } from '../src/worker.module';
 
 const PASSWORD = 'password123';
 const FIXTURE = readFileSync(join(__dirname, 'fixtures', 'sample.mp4'));
@@ -471,5 +472,133 @@ describe('Videos (e2e)', () => {
         expect(res.body.error).toBe('VIDEO_NOT_FOUND');
       },
     );
+  });
+
+  describe('full flow with the real worker (MinIO + Redis + FFmpeg)', () => {
+    let worker: TestingModule;
+
+    beforeAll(async () => {
+      // Same module the `video-worker` container boots; it consumes the
+      // test-prefixed queue, so the Compose worker never sees these jobs.
+      worker = await Test.createTestingModule({
+        imports: [WorkerModule],
+      }).compile();
+      await worker.init();
+    });
+
+    afterAll(async () => {
+      await worker.close();
+    });
+
+    async function waitForStatus(
+      slug: string,
+      token: string,
+      expected: VideoStatus[],
+    ): Promise<Record<string, any>> {
+      const deadline = Date.now() + 30_000;
+      for (;;) {
+        const res = await request(app.getHttpServer())
+          .get(`/videos/${slug}`)
+          .set('Authorization', `Bearer ${token}`)
+          .expect(200);
+        if (expected.includes(res.body.status)) return res.body;
+        if (Date.now() > deadline) {
+          throw new Error(`Video ${slug} still ${res.body.status} after 30s`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    }
+
+    it('should upload directly to the storage, process in the worker and stream the result', async () => {
+      const owner = await loginAsNewOwner();
+
+      // 1. Pre-registration as draft + presigned part URL.
+      const created = await startUpload(owner.token, {
+        title: 'Fluxo completo',
+        file_name: 'sample.mp4',
+        content_type: 'video/mp4',
+        size_bytes: FIXTURE.length,
+      }).expect(201);
+      const { slug } = created.body.video;
+
+      // 2. The client sends the bytes straight to the storage.
+      const etag = await uploadSinglePart(
+        created.body.upload.parts[0].url,
+        FIXTURE,
+      );
+
+      // 3. Completion queues the processing job.
+      await completeUpload(owner.token, slug, [
+        { part_number: 1, etag },
+      ]).expect(202);
+
+      // 4. The worker extracts metadata and the thumbnail.
+      const ready = await waitForStatus(slug, owner.token, [
+        VideoStatus.READY,
+        VideoStatus.FAILED,
+      ]);
+      expect(ready.status).toBe(VideoStatus.READY);
+      expect(ready.duration_seconds).toBeCloseTo(2, 1);
+      expect(ready).toMatchObject({ width: 320, height: 240 });
+      expect(ready.metadata).toMatchObject({
+        video_codec: 'h264',
+        audio_codec: 'aac',
+      });
+
+      // 5. Anyone can now stream (range → 206), download and see the thumbnail.
+      const stream = await request(app.getHttpServer())
+        .get(`/videos/${slug}/stream`)
+        .expect(302);
+      const partial = await fetch(stream.headers.location, {
+        headers: { Range: 'bytes=0-99' },
+      });
+      expect(partial.status).toBe(206);
+
+      const download = await request(app.getHttpServer())
+        .get(`/videos/${slug}/download`)
+        .expect(302);
+      const file = await fetch(download.headers.location);
+      expect(Buffer.from(await file.arrayBuffer()).equals(FIXTURE)).toBe(true);
+
+      const thumbnail = await request(app.getHttpServer())
+        .get(`/videos/${slug}/thumbnail`)
+        .expect(302);
+      const jpeg = Buffer.from(
+        await (await fetch(thumbnail.headers.location)).arrayBuffer(),
+      );
+      expect(jpeg.subarray(0, 2).toString('hex')).toBe('ffd8');
+    });
+
+    it('should mark the video failed, without retries, when the file is not a video', async () => {
+      const owner = await loginAsNewOwner();
+      const notAVideo = Buffer.from('this is not a video file at all');
+      const created = await startUpload(owner.token, {
+        title: 'Arquivo inválido',
+        file_name: 'fake.mp4',
+        content_type: 'video/mp4',
+        size_bytes: notAVideo.length,
+      }).expect(201);
+      const { slug, id } = created.body.video;
+      const etag = await uploadSinglePart(
+        created.body.upload.parts[0].url,
+        notAVideo,
+      );
+
+      await completeUpload(owner.token, slug, [
+        { part_number: 1, etag },
+      ]).expect(202);
+      const failed = await waitForStatus(slug, owner.token, [
+        VideoStatus.FAILED,
+        VideoStatus.READY,
+      ]);
+
+      expect(failed.status).toBe(VideoStatus.FAILED);
+      expect(failed.processing_error).toEqual(expect.any(String));
+      const job = await queue.getJob(videoProcessJobId(id));
+      expect(job?.attemptsMade).toBe(1); // UnrecoverableError: no retries
+      await request(app.getHttpServer())
+        .get(`/videos/${slug}/stream`)
+        .expect(404);
+    });
   });
 });

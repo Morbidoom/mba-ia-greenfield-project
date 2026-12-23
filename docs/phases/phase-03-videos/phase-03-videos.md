@@ -492,17 +492,17 @@ Linearized implementation order: SI-03.1 → SI-03.2, SI-03.3, SI-03.4, SI-03.7 
 
 ## Deliverables
 
-- [ ] MinIO (`pgsty/minio`), Redis e `video-worker` subindo via `docker compose up -d` junto com a API
-- [ ] Tabela `videos` ligada ao canal, criada por migration
-- [ ] Pré-cadastro do vídeo como `draft` em `POST /videos`, com URL única (slug base62 de 11 caracteres)
-- [ ] Upload de até 10 GiB direto para o storage via multipart com URLs pré-assinadas (a API nunca recebe os bytes)
-- [ ] Conclusão do upload com conferência de tamanho e publicação do job `video.process`
-- [ ] Worker FFmpeg separado: duração, metadados e thumbnail; `ready` ou `failed` com motivo
-- [ ] Streaming (`302` → storage com `206 Partial Content`), download (`attachment`) e thumbnail
-- [ ] Ciclo `draft → processing → ready | failed` refletido no banco
-- [ ] `openapi.json` regenerado com os endpoints de vídeo
-- [ ] `CLAUDE.md` (raiz e `nestjs-project/`) com a seção de vídeos
-- [ ] All SI tests pass (`docker compose exec nestjs-api npm test -- --runInBand`)
-- [ ] E2E tests pass (`docker compose exec nestjs-api npm run test:e2e`)
-- [ ] Type/compilation check passes (`docker compose exec nestjs-api npx tsc --noEmit`)
-- [ ] Lint passes (`docker compose exec nestjs-api npm run lint`)
+- [x] MinIO (`pgsty/minio`), Redis e `video-worker` subindo via `docker compose up -d` junto com a API
+- [x] Tabela `videos` ligada ao canal, criada por migration
+- [x] Pré-cadastro do vídeo como `draft` em `POST /videos`, com URL única (slug base62 de 11 caracteres)
+- [x] Upload de até 10 GiB direto para o storage via multipart com URLs pré-assinadas (a API nunca recebe os bytes)
+- [x] Conclusão do upload com conferência de tamanho e publicação do job `video.process`
+- [x] Worker FFmpeg separado: duração, metadados e thumbnail; `ready` ou `failed` com motivo
+- [x] Streaming (`302` → storage com `206 Partial Content`), download (`attachment`) e thumbnail
+- [x] Ciclo `draft → processing → ready | failed` refletido no banco
+- [x] `openapi.json` regenerado com os endpoints de vídeo
+- [x] `CLAUDE.md` (raiz e `nestjs-project/`) com a seção de vídeos
+- [x] All SI tests pass (`docker compose exec nestjs-api npm test -- --runInBand`)
+- [x] E2E tests pass (`docker compose exec nestjs-api npm run test:e2e`)
+- [x] Type/compilation check passes (`docker compose exec nestjs-api npx tsc --noEmit`)
+- [x] Lint passes (`docker compose exec nestjs-api npm run lint`)

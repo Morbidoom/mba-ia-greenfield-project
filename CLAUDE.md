@@ -22,9 +22,22 @@ See `docs/diagrams/software-arch.mermaid` for the full diagram. Key containers:
 - **API** (Nest.js) → business rules, auth, reads/writes DB, uploads to storage, publishes jobs to queue, sends emails
 - **Video Worker** (FFmpeg) → consumes jobs from queue, processes videos, updates DB and storage
 - **Database** (PostgreSQL) → users, channels, videos, comments, likes
-- **Object Storage** (S3/MinIO) → video files and thumbnails
-- **Message Queue** (TBD) → video processing job queue
+- **Object Storage** (S3-compatible; `minio` service, `pgsty/minio` community build) → video files and thumbnails
+- **Message Queue** (Redis + BullMQ; `redis` service) → video processing job queue
 - **Email Service** (SMTP) → account confirmation and password recovery
+
+## Compose Services
+
+| Service        | Role                                                                 | Host ports  |
+|----------------|----------------------------------------------------------------------|-------------|
+| `nestjs-api`   | HTTP API (`npm run start:dev`)                                       | 3000        |
+| `video-worker` | Same image as the API; runs `npm run start:worker:dev` (BullMQ consumer + FFmpeg) | —  |
+| `db`           | PostgreSQL 17                                                        | 5432        |
+| `minio`        | S3-compatible object storage (bucket created by the API on boot)     | 9000, 9001  |
+| `redis`        | BullMQ backend (AOF persistence)                                     | 6379        |
+| `mailpit`      | SMTP catcher for dev                                                 | 1025, 8025  |
+
+Video bytes never pass through the API: clients upload straight to the storage with presigned multipart URLs, and streaming, download and thumbnail endpoints answer `302` to presigned GET URLs. See `nestjs-project/CLAUDE.md` → "Videos and Processing".
 
 ## Docker Networking
 

@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
-**Status:** in_progress
-**SIs:** 9/10 completed
+**Status:** completed
+**SIs:** 10/10 completed
 
 ### SI-03.1 — Dependências, namespaces de configuração e infraestrutura no Compose
 - **Status:** completed
@@ -49,6 +49,6 @@
 - **Observations:** Added `content-disposition.util.ts` (RFC 6266 ASCII fallback + `filename*=UTF-8''…`) so names like `férias.mp4` survive and quotes cannot break the header. `GET /videos/:slug` and the asset routes use `@Redirect()` returning `{ url, statusCode: 302 }`, keeping the controller free of `@Res()`. The e2e seeds ready videos directly (fixture uploaded to MinIO) so this SI tests delivery independently of the worker; the end-to-end path with the real worker is SI-03.10.
 
 ### SI-03.10 — Fluxo ponta a ponta, OpenAPI e documentação de IA
-- **Status:** pending
-- **Tests:** —
-- **Observations:** —
+- **Status:** completed
+- **Tests:** 2 new e2e passing (videos.e2e-spec, `full flow with the real worker`: upload of the fixture straight to MinIO through the presigned part URL → complete `202` → `WorkerModule` booted in the test consumes the job → `ready` with duration ≈ 2 s, 320×240, h264/aac → stream `206`, download with identical bytes, thumbnail starting with JPEG magic `ffd8`; text file uploaded as `.mp4` → `failed` with `processing_error`, `attemptsMade` = 1 (no retries), stream `404`). Final DoD: `tsc --noEmit` exit 0; lint 0 errors (60 warnings, rules configured as warnings); 232 unit/integration + 77 e2e green; `npm run build` emits `dist/main.js` and `dist/worker.js`
+- **Observations:** The worker runs in-process in the e2e (same `WorkerModule` as the `video-worker` container) against the test-prefixed queue, so the Compose worker never takes test jobs and the test controls the worker's lifecycle. `openapi.json` regenerated with `npm run openapi:export`: 7 video paths. `CLAUDE.md` (root) gained the Compose services table and replaced "Message Queue (TBD)"; `nestjs-project/CLAUDE.md` gained worker/OpenAPI commands, the `jest-env.ts` isolation note and a "Videos and Processing" section (modules, endpoints, lifecycle, rules) checked against the code.
