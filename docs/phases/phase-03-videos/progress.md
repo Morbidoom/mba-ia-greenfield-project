@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 8/10 completed
+**SIs:** 9/10 completed
 
 ### SI-03.1 — Dependências, namespaces de configuração e infraestrutura no Compose
 - **Status:** completed
@@ -44,9 +44,9 @@
 - **Observations:** BullMQ `attemptsMade` semantics checked empirically against Redis before writing the failure policy: inside `process()` it is `0, 1, 2` for a job with `attempts: 3`, so "last attempt" is `attemptsMade + 1 >= attempts`. The TypeORM options factory was extracted to `src/database/typeorm-options.ts` and reused by `AppModule` and `WorkerModule` (no duplicated connection config). `WorkerModule` imports `UsersModule`/`ChannelsModule` only to register the entities of the relation graph Video → Channel → User (otherwise `Entity metadata for Video#channel was not found`). The worker dev build writes to `dist-worker/` (`tsconfig.worker.json`) so `nest start --watch` of API and worker never delete each other's output; `dist-worker` is excluded from both tsconfigs and git. Container check: `docker compose up -d` starts `video-worker`, which logs `Video worker started — consuming queue "video-processing"`.
 
 ### SI-03.9 — Leitura, streaming, download e thumbnail
-- **Status:** pending
-- **Tests:** —
-- **Observations:** —
+- **Status:** completed
+- **Tests:** 30 new passing (jwt-auth.guard.spec: 3 unit — public route with valid / invalid / foreign-secret token; content-disposition.util.spec: 3 unit; videos.service.spec: 9 unit — visibility by status and owner, asset URL rules; videos.e2e-spec: 10 — ready video for anonymous, processing hidden from anonymous and other users, visible to owner, invalid token ignored on public route, stream 302 → storage `206` with exact bytes, download 302 → `attachment` + original UTF-8 name, thumbnail 302 → `image/jpeg`, 404 on the three assets when not ready); all 52 existing auth/app/swagger e2e tests still green (public routes never 401)
+- **Observations:** Added `content-disposition.util.ts` (RFC 6266 ASCII fallback + `filename*=UTF-8''…`) so names like `férias.mp4` survive and quotes cannot break the header. `GET /videos/:slug` and the asset routes use `@Redirect()` returning `{ url, statusCode: 302 }`, keeping the controller free of `@Res()`. The e2e seeds ready videos directly (fixture uploaded to MinIO) so this SI tests delivery independently of the worker; the end-to-end path with the real worker is SI-03.10.
 
 ### SI-03.10 — Fluxo ponta a ponta, OpenAPI e documentação de IA
 - **Status:** pending

@@ -1,4 +1,6 @@
-import { randomBytes } from 'crypto';
+import { randomBytes, randomUUID } from 'crypto';
+import { readFileSync } from 'fs';
+import { join } from 'path';
 import * as argon2 from 'argon2';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { getQueueToken } from '@nestjs/bullmq';
@@ -12,7 +14,9 @@ import { AppModule } from '../src/app.module';
 import { DomainExceptionFilter } from '../src/common/filters/domain-exception.filter';
 import { ValidationExceptionFilter } from '../src/common/filters/validation-exception.filter';
 import { cleanAllTables } from '../src/test/create-test-data-source';
-import { createUserWithChannel } from '../src/test/factories';
+import { StorageService } from '../src/storage/storage.service';
+import { STORAGE_KEYS } from '../src/storage/storage.constants';
+import { createUserWithChannel, TestOwner } from '../src/test/factories';
 import {
   VIDEO_PROCESSING_QUEUE,
   videoProcessJobId,
@@ -21,12 +25,14 @@ import { Video, VideoStatus } from '../src/videos/entities/video.entity';
 import { MAX_VIDEO_SIZE_BYTES } from '../src/videos/videos.constants';
 
 const PASSWORD = 'password123';
+const FIXTURE = readFileSync(join(__dirname, 'fixtures', 'sample.mp4'));
 
 describe('Videos (e2e)', () => {
   let app: INestApplication<App>;
   let dataSource: DataSource;
   let throttlerStorage: ThrottlerStorageService;
   let queue: Queue;
+  let storage: StorageService;
 
   beforeAll(async () => {
     const moduleFixture = await Test.createTestingModule({
@@ -51,6 +57,7 @@ describe('Videos (e2e)', () => {
     throttlerStorage =
       moduleFixture.get<ThrottlerStorageService>(ThrottlerStorage);
     queue = moduleFixture.get(getQueueToken(VIDEO_PROCESSING_QUEUE));
+    storage = moduleFixture.get(StorageService);
   });
 
   afterAll(async () => {
@@ -66,15 +73,48 @@ describe('Videos (e2e)', () => {
 
   /** Creates a confirmed user and logs in through the real HTTP endpoint. */
   async function loginAsNewUser(): Promise<string> {
-    const { user } = await createUserWithChannel(
+    return (await loginAsNewOwner()).token;
+  }
+
+  async function loginAsNewOwner(): Promise<TestOwner & { token: string }> {
+    const owner = await createUserWithChannel(
       dataSource,
       await argon2.hash(PASSWORD),
     );
     const res = await request(app.getHttpServer())
       .post('/auth/login')
-      .send({ email: user.email, password: PASSWORD })
+      .send({ email: owner.user.email, password: PASSWORD })
       .expect(200);
-    return res.body.access_token as string;
+    return { ...owner, token: res.body.access_token as string };
+  }
+
+  /** Stores the fixture as an already processed video (bypasses upload + worker). */
+  async function seedVideo(
+    owner: TestOwner,
+    status: VideoStatus,
+  ): Promise<Video> {
+    const id = randomUUID();
+    const storageKey = STORAGE_KEYS.videoOriginal(id);
+    const thumbnailKey = STORAGE_KEYS.videoThumbnail(id);
+    await storage.putObject(storageKey, FIXTURE, 'video/mp4');
+    await storage.putObject(
+      thumbnailKey,
+      Buffer.from([0xff, 0xd8, 0xff]),
+      'image/jpeg',
+    );
+    return dataSource.getRepository(Video).save({
+      id,
+      channel_id: owner.channel.id,
+      slug: id.replace(/-/g, '').slice(0, 11),
+      title: 'Seeded',
+      status,
+      original_file_name: 'férias.mp4',
+      mime_type: 'video/mp4',
+      size_bytes: FIXTURE.length,
+      storage_key: storageKey,
+      upload_id: null,
+      thumbnail_key: status === VideoStatus.READY ? thumbnailKey : null,
+    });
   }
 
   function startUpload(token: string, body: Record<string, unknown>) {
@@ -309,5 +349,127 @@ describe('Videos (e2e)', () => {
 
       expect(res.body.error).toBe('VALIDATION_ERROR');
     });
+  });
+
+  describe('GET /videos/:slug', () => {
+    it('should show a ready video to an anonymous visitor', async () => {
+      const owner = await loginAsNewOwner();
+      const video = await seedVideo(owner, VideoStatus.READY);
+
+      const res = await request(app.getHttpServer())
+        .get(`/videos/${video.slug}`)
+        .expect(200);
+
+      expect(res.body).toMatchObject({
+        slug: video.slug,
+        status: VideoStatus.READY,
+        stream_url: `/videos/${video.slug}/stream`,
+        download_url: `/videos/${video.slug}/download`,
+        thumbnail_url: `/videos/${video.slug}/thumbnail`,
+      });
+    });
+
+    it('should hide a processing video from anonymous visitors and other users', async () => {
+      const owner = await loginAsNewOwner();
+      const video = await seedVideo(owner, VideoStatus.PROCESSING);
+      const otherToken = await loginAsNewUser();
+
+      await request(app.getHttpServer())
+        .get(`/videos/${video.slug}`)
+        .expect(404);
+      const res = await request(app.getHttpServer())
+        .get(`/videos/${video.slug}`)
+        .set('Authorization', `Bearer ${otherToken}`)
+        .expect(404);
+      expect(res.body.error).toBe('VIDEO_NOT_FOUND');
+    });
+
+    it('should show a processing video to its owner', async () => {
+      const owner = await loginAsNewOwner();
+      const video = await seedVideo(owner, VideoStatus.PROCESSING);
+
+      const res = await request(app.getHttpServer())
+        .get(`/videos/${video.slug}`)
+        .set('Authorization', `Bearer ${owner.token}`)
+        .expect(200);
+
+      expect(res.body.status).toBe(VideoStatus.PROCESSING);
+      expect(res.body.stream_url).toBeNull();
+    });
+
+    it('should ignore an invalid token on the public route', async () => {
+      const owner = await loginAsNewOwner();
+      const video = await seedVideo(owner, VideoStatus.READY);
+
+      await request(app.getHttpServer())
+        .get(`/videos/${video.slug}`)
+        .set('Authorization', 'Bearer not-a-jwt')
+        .expect(200);
+    });
+  });
+
+  describe('GET /videos/:slug/stream, /download, /thumbnail', () => {
+    it('should redirect the stream to the storage, which answers 206 for a range', async () => {
+      const owner = await loginAsNewOwner();
+      const video = await seedVideo(owner, VideoStatus.READY);
+
+      const res = await request(app.getHttpServer())
+        .get(`/videos/${video.slug}/stream`)
+        .expect(302);
+      const media = await fetch(res.headers.location, {
+        headers: { Range: 'bytes=0-1023' },
+      });
+
+      expect(media.status).toBe(206);
+      expect(media.headers.get('content-range')).toBe(
+        `bytes 0-1023/${FIXTURE.length}`,
+      );
+      expect(media.headers.get('content-type')).toBe('video/mp4');
+      const chunk = Buffer.from(await media.arrayBuffer());
+      expect(chunk.equals(FIXTURE.subarray(0, 1024))).toBe(true);
+    });
+
+    it('should redirect the download with an attachment disposition and the original name', async () => {
+      const owner = await loginAsNewOwner();
+      const video = await seedVideo(owner, VideoStatus.READY);
+
+      const res = await request(app.getHttpServer())
+        .get(`/videos/${video.slug}/download`)
+        .expect(302);
+      const file = await fetch(res.headers.location);
+
+      expect(file.status).toBe(200);
+      expect(file.headers.get('content-disposition')).toBe(
+        `attachment; filename="f_rias.mp4"; filename*=UTF-8''f%C3%A9rias.mp4`,
+      );
+      expect(Buffer.from(await file.arrayBuffer()).length).toBe(FIXTURE.length);
+    });
+
+    it('should redirect the thumbnail to a JPEG', async () => {
+      const owner = await loginAsNewOwner();
+      const video = await seedVideo(owner, VideoStatus.READY);
+
+      const res = await request(app.getHttpServer())
+        .get(`/videos/${video.slug}/thumbnail`)
+        .expect(302);
+      const image = await fetch(res.headers.location);
+
+      expect(image.status).toBe(200);
+      expect(image.headers.get('content-type')).toBe('image/jpeg');
+    });
+
+    it.each(['stream', 'download', 'thumbnail'])(
+      'should answer 404 on /%s for a video that is not ready, even for the owner',
+      async (asset) => {
+        const owner = await loginAsNewOwner();
+        const video = await seedVideo(owner, VideoStatus.PROCESSING);
+
+        const res = await request(app.getHttpServer())
+          .get(`/videos/${video.slug}/${asset}`)
+          .set('Authorization', `Bearer ${owner.token}`)
+          .expect(404);
+        expect(res.body.error).toBe('VIDEO_NOT_FOUND');
+      },
+    );
   });
 });

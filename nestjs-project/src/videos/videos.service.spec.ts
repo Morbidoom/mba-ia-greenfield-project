@@ -78,6 +78,7 @@ describe('VideosService', () => {
       completeMultipartUpload: jest.fn().mockResolvedValue(undefined),
       getObjectSize: jest.fn(),
       deleteObject: jest.fn().mockResolvedValue(undefined),
+      presignGetObject: jest.fn().mockResolvedValue('http://storage/signed'),
       presignedUrlExpirationSeconds: 3600,
     };
     queue = { add: jest.fn().mockResolvedValue({ id: 'job' }) };
@@ -335,6 +336,126 @@ describe('VideosService', () => {
       );
       expect(repo.save).toHaveBeenLastCalledWith(
         expect.objectContaining({ status: VideoStatus.FAILED }),
+      );
+    });
+  });
+
+  describe('findBySlugForViewer', () => {
+    it('should show a ready video to an anonymous viewer, with asset URLs', async () => {
+      repo.findOne.mockResolvedValue(
+        makeVideo({
+          status: VideoStatus.READY,
+          thumbnail_key: 'videos/video-1/thumbnail.jpg',
+        }),
+      );
+
+      const result = await service.findBySlugForViewer('aaaaaaaaaaa');
+
+      expect(result.stream_url).toBe('/videos/aaaaaaaaaaa/stream');
+      expect(result.download_url).toBe('/videos/aaaaaaaaaaa/download');
+      expect(result.thumbnail_url).toBe('/videos/aaaaaaaaaaa/thumbnail');
+    });
+
+    it('should hide a processing video from an anonymous viewer', async () => {
+      repo.findOne.mockResolvedValue(
+        makeVideo({ status: VideoStatus.PROCESSING }),
+      );
+
+      await expect(
+        service.findBySlugForViewer('aaaaaaaaaaa'),
+      ).rejects.toBeInstanceOf(VideoNotFoundException);
+      expect(channels.findByUserId).not.toHaveBeenCalled();
+    });
+
+    it('should hide a processing video from another user', async () => {
+      repo.findOne.mockResolvedValue(
+        makeVideo({ status: VideoStatus.PROCESSING }),
+      );
+      channels.findByUserId.mockResolvedValue({ id: 'other-channel' });
+
+      await expect(
+        service.findBySlugForViewer('aaaaaaaaaaa', 'someone-else'),
+      ).rejects.toBeInstanceOf(VideoNotFoundException);
+    });
+
+    it('should show a failed video to its owner, without asset URLs', async () => {
+      repo.findOne.mockResolvedValue(
+        makeVideo({ status: VideoStatus.FAILED, processing_error: 'boom' }),
+      );
+
+      const result = await service.findBySlugForViewer('aaaaaaaaaaa', USER_ID);
+
+      expect(result.status).toBe(VideoStatus.FAILED);
+      expect(result.processing_error).toBe('boom');
+      expect(result.stream_url).toBeNull();
+    });
+
+    it('should report an unknown slug as not found', async () => {
+      repo.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.findBySlugForViewer('missing'),
+      ).rejects.toBeInstanceOf(VideoNotFoundException);
+    });
+  });
+
+  describe('getAssetUrl', () => {
+    const ready = () =>
+      makeVideo({
+        status: VideoStatus.READY,
+        original_file_name: 'férias.mp4',
+        thumbnail_key: 'videos/video-1/thumbnail.jpg',
+      });
+
+    it('should only consider ready videos', async () => {
+      repo.findOne.mockResolvedValue(null);
+
+      await expect(
+        service.getAssetUrl('slug', 'stream'),
+      ).rejects.toBeInstanceOf(VideoNotFoundException);
+      expect(repo.findOne).toHaveBeenCalledWith({
+        where: { slug: 'slug', status: VideoStatus.READY },
+      });
+    });
+
+    it('should sign an inline URL with the video type for streaming', async () => {
+      repo.findOne.mockResolvedValue(ready());
+
+      await service.getAssetUrl('slug', 'stream');
+
+      expect(storage.presignGetObject).toHaveBeenCalledWith(
+        'videos/video-1/original',
+        expect.objectContaining({
+          audience: 'public',
+          contentType: 'video/mp4',
+          contentDisposition: expect.stringMatching(/^inline;/),
+        }),
+      );
+    });
+
+    it('should sign an attachment URL with the original name for download', async () => {
+      repo.findOne.mockResolvedValue(ready());
+
+      await service.getAssetUrl('slug', 'download');
+
+      expect(storage.presignGetObject).toHaveBeenCalledWith(
+        'videos/video-1/original',
+        expect.objectContaining({
+          contentDisposition: expect.stringContaining(
+            'attachment; filename="f_rias.mp4"; filename*=UTF-8\'\'f%C3%A9rias.mp4',
+          ),
+        }),
+      );
+    });
+
+    it('should sign the thumbnail as an inline JPEG', async () => {
+      repo.findOne.mockResolvedValue(ready());
+
+      await service.getAssetUrl('slug', 'thumbnail');
+
+      expect(storage.presignGetObject).toHaveBeenCalledWith(
+        'videos/video-1/thumbnail.jpg',
+        expect.objectContaining({ contentType: 'image/jpeg' }),
       );
     });
   });

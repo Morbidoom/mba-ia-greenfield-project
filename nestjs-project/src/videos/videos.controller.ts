@@ -1,10 +1,12 @@
 import {
   Body,
   Controller,
+  Get,
   HttpCode,
   HttpStatus,
   Param,
   Post,
+  Redirect,
 } from '@nestjs/common';
 import {
   ApiBearerAuth,
@@ -15,6 +17,7 @@ import {
 } from '@nestjs/swagger';
 import type { JwtPayload } from '../auth/auth.types';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
+import { Public } from '../auth/decorators/public.decorator';
 import { ApiErrorEnvelope } from '../common/openapi/api-error-envelope.dto';
 import { CompleteUploadDto } from './dto/complete-upload.dto';
 import { CreateVideoDto } from './dto/create-video.dto';
@@ -24,9 +27,26 @@ import {
   VideoResponseDto,
   VideoUploadResponseDto,
 } from './dto/video-response.dto';
-import { VideosService } from './videos.service';
+import { VideoAsset, VideosService } from './videos.service';
 
 const ERROR_SCHEMA = { $ref: getSchemaPath(ApiErrorEnvelope) };
+
+const REDIRECT_RESPONSE = {
+  status: 302,
+  description:
+    'Redirect to a short-lived presigned URL of the object storage, which answers Range requests with 206 Partial Content',
+  headers: {
+    Location: {
+      description: 'Presigned storage URL',
+      schema: { type: 'string', format: 'uri' },
+    },
+  },
+};
+
+interface RedirectTarget {
+  url: string;
+  statusCode: number;
+}
 
 @ApiTags('videos')
 @Controller('videos')
@@ -158,5 +178,91 @@ export class VideosController {
     @Body() dto: CompleteUploadDto,
   ): Promise<VideoResponseDto> {
     return this.videosService.completeUpload(user.sub, slug, dto.parts);
+  }
+
+  @Public()
+  @Get(':slug')
+  @ApiOperation({
+    summary: 'Get a video by its unique URL slug',
+    description:
+      'Public. Ready videos are visible to anyone. Videos that are still draft, processing or failed are visible only to their owner (send the access token).',
+  })
+  @ApiResponse({
+    status: 200,
+    description: 'The video',
+    type: VideoResponseDto,
+  })
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found',
+    schema: ERROR_SCHEMA,
+  })
+  async findOne(
+    @Param('slug') slug: string,
+    @CurrentUser() user: JwtPayload | undefined,
+  ): Promise<VideoResponseDto> {
+    return this.videosService.findBySlugForViewer(slug, user?.sub);
+  }
+
+  @Public()
+  @Get(':slug/stream')
+  @Redirect()
+  @ApiOperation({
+    summary: 'Stream a video',
+    description:
+      'Public, ready videos only. Redirects to the storage, which supports Range requests (seek without downloading the whole file).',
+  })
+  @ApiResponse(REDIRECT_RESPONSE)
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found or not ready',
+    schema: ERROR_SCHEMA,
+  })
+  async stream(@Param('slug') slug: string): Promise<RedirectTarget> {
+    return this.redirectTo(slug, 'stream');
+  }
+
+  @Public()
+  @Get(':slug/download')
+  @Redirect()
+  @ApiOperation({
+    summary: 'Download a video',
+    description:
+      'Public, ready videos only. Redirects to the storage with `Content-Disposition: attachment` and the original file name.',
+  })
+  @ApiResponse(REDIRECT_RESPONSE)
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found or not ready',
+    schema: ERROR_SCHEMA,
+  })
+  async download(@Param('slug') slug: string): Promise<RedirectTarget> {
+    return this.redirectTo(slug, 'download');
+  }
+
+  @Public()
+  @Get(':slug/thumbnail')
+  @Redirect()
+  @ApiOperation({
+    summary: 'Get the video thumbnail',
+    description:
+      'Public, ready videos only. Redirects to the JPEG generated from a frame of the video.',
+  })
+  @ApiResponse(REDIRECT_RESPONSE)
+  @ApiResponse({
+    status: 404,
+    description: 'Video not found or not ready',
+    schema: ERROR_SCHEMA,
+  })
+  async thumbnail(@Param('slug') slug: string): Promise<RedirectTarget> {
+    return this.redirectTo(slug, 'thumbnail');
+  }
+
+  private async redirectTo(
+    slug: string,
+    asset: VideoAsset,
+  ): Promise<RedirectTarget> {
+    const url = await this.videosService.getAssetUrl(slug, asset);
+    return { url, statusCode: HttpStatus.FOUND };
   }
 }

@@ -13,7 +13,10 @@ import {
   VideoNotFoundException,
   VideoUploadNotPendingException,
 } from '../common/exceptions/domain.exception';
-import { STORAGE_KEYS } from '../storage/storage.constants';
+import {
+  STORAGE_KEYS,
+  THUMBNAIL_CONTENT_TYPE,
+} from '../storage/storage.constants';
 import { isS3ErrorNamed } from '../storage/storage.errors';
 import { StorageService } from '../storage/storage.service';
 import {
@@ -31,6 +34,7 @@ import {
   VideoUploadResponseDto,
 } from './dto/video-response.dto';
 import { Video, VideoStatus } from './entities/video.entity';
+import { buildContentDisposition } from './content-disposition.util';
 import { generateVideoSlug } from './video-slug.util';
 import { toVideoResponse } from './video-response.mapper';
 import {
@@ -40,6 +44,8 @@ import {
 } from './videos.constants';
 
 const SLUG_COLUMN = 'slug';
+
+export type VideoAsset = 'stream' | 'download' | 'thumbnail';
 
 /** Storage errors that mean "the part list sent by the client is wrong". */
 const INVALID_PARTS_ERRORS = [
@@ -210,6 +216,63 @@ export class VideosService {
       await this.videoRepository.save(video);
       throw err;
     }
+  }
+
+  /**
+   * Public read of the unique video URL. Ready videos are visible to anyone;
+   * any other status only to the owner (technical-decisions-phase-03-videos
+   * TD-07 revision, TD-10).
+   */
+  async findBySlugForViewer(
+    slug: string,
+    viewerUserId?: string,
+  ): Promise<VideoResponseDto> {
+    const video = await this.videoRepository.findOne({ where: { slug } });
+    if (!video) {
+      throw new VideoNotFoundException();
+    }
+    if (video.status !== VideoStatus.READY) {
+      const viewerChannel = viewerUserId
+        ? await this.channelsService.findByUserId(viewerUserId)
+        : null;
+      if (viewerChannel?.id !== video.channel_id) {
+        throw new VideoNotFoundException();
+      }
+    }
+    return toVideoResponse(video);
+  }
+
+  /**
+   * Short-lived presigned URL for a public asset of a ready video; the
+   * storage answers range requests with 206 (technical-decisions-phase-03-videos TD-07).
+   */
+  async getAssetUrl(slug: string, asset: VideoAsset): Promise<string> {
+    const video = await this.videoRepository.findOne({
+      where: { slug, status: VideoStatus.READY },
+    });
+    if (!video) {
+      throw new VideoNotFoundException();
+    }
+
+    if (asset === 'thumbnail') {
+      if (!video.thumbnail_key) {
+        throw new VideoNotFoundException();
+      }
+      return this.storageService.presignGetObject(video.thumbnail_key, {
+        audience: 'public',
+        contentType: THUMBNAIL_CONTENT_TYPE,
+        contentDisposition: buildContentDisposition('inline', 'thumbnail.jpg'),
+      });
+    }
+
+    return this.storageService.presignGetObject(video.storage_key, {
+      audience: 'public',
+      contentType: video.mime_type,
+      contentDisposition: buildContentDisposition(
+        asset === 'download' ? 'attachment' : 'inline',
+        video.original_file_name,
+      ),
+    });
   }
 
   /** Owner-only lookup: a video of another channel is reported as not found. */
