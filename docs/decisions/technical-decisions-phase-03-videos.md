@@ -43,6 +43,7 @@ _Subprojects in scope:_
 **Recommendation:** **Option A (BullMQ on Redis)** — official NestJS integration, retries/backoff/deduplication out of the box, and a dedicated, lightweight queue container that satisfies the architecture's "Message Queue" box without overloading PostgreSQL.
 
 **Decision:** A (BullMQ on Redis)
+**Libraries:** `@nestjs/bullmq@^12.1.0`, `bullmq@^6.9.1`
 
 ---
 
@@ -74,6 +75,7 @@ _Subprojects in scope:_
 **Recommendation:** **Option A (presigned multipart, direct to storage)** — the only option where the API never carries the file, which is exactly the non-functional requirement; it maps 1:1 to S3 so production needs no code change.
 
 **Decision:** A (S3 multipart upload with presigned part URLs)
+**Libraries:** `@aws-sdk/client-s3@^3.1196.0`, `@aws-sdk/s3-request-presigner@^3.1196.0`
 
 **Limits and parameters (part of the decision):**
 
@@ -107,6 +109,7 @@ _Subprojects in scope:_
 **Recommendation:** **Option A** — the vendor-neutral S3 SDK keeps the "MinIO in dev, S3 in prod" promise of the architecture, and a single private bucket with `videos/{videoId}/...` keys is the simplest layout that cannot collide.
 
 **Decision:** A (AWS SDK v3, single private bucket, `videos/{videoId}/...` keys, internal + public endpoints)
+**Libraries:** `@aws-sdk/client-s3@^3.1196.0`, `@aws-sdk/s3-request-presigner@^3.1196.0`
 
 ---
 
@@ -138,6 +141,7 @@ _Subprojects in scope:_
 **Recommendation:** **Option A** — a standalone NestJS context in its own container gives real isolation and independent scaling while keeping dependency injection and all project conventions.
 
 **Decision:** A (separate `video-worker` Compose service, NestJS standalone context, same codebase/image)
+**Libraries:** `@nestjs/bullmq@^12.1.0`
 
 ---
 
@@ -169,6 +173,7 @@ _Subprojects in scope:_
 **Recommendation:** **Option A** — direct binaries over a presigned URL avoid both an unmaintained dependency and multi-gigabyte temp files.
 
 **Decision:** A (direct `ffprobe`/`ffmpeg` over presigned GET URL)
+**Libraries:** — (system package `ffmpeg` in the dev image; Node `child_process`)
 
 **Parameters (part of the decision):** thumbnail taken at 10% of the duration (clamped to `[0, duration − 0.1s]`, `0` when duration is unknown), JPEG, scaled to at most 1280 px wide keeping aspect ratio, stored at `videos/{videoId}/thumbnail.jpg`. Metadata persisted: `duration_seconds`, `width`, `height` and a `metadata` JSON with `format_name`, `bit_rate`, `video_codec`, `audio_codec`, `frame_rate`.
 
@@ -202,6 +207,7 @@ _Subprojects in scope:_
 **Recommendation:** **Option A** — short, stable and non-enumerable; the retry-on-unique-violation pattern already exists in the project (`ChannelsService`).
 
 **Decision:** A (11-char base62 random slug, unique index + retry)
+**Libraries:** —
 
 ---
 
@@ -232,6 +238,11 @@ _Subprojects in scope:_
 **Recommendation:** **Option A** — keeps access control in the API and the byte transfer (with native range support) in the storage, exactly as the architecture diagram draws it.
 
 **Decision:** A (302 redirect to presigned GET URL; storage serves `206 Partial Content`)
+**Libraries:** `@aws-sdk/s3-request-presigner@^3.1196.0`
+
+**Revisions:**
+
+- 2026-12-23 — _Access rule (resolves AMB-1 in `phase-03-videos/validation.md`)._ Stream, download and thumbnail routes are public (`@Public()`) and only serve videos with status `ready`; any other status, or an unknown slug, answers `404 VIDEO_NOT_FOUND` (no information about drafts leaks). This follows the project plan's neighbor phase (Fase 05: "Acesso anônimo à visualização de vídeos", "Botão de download do vídeo"); visibility rules (unlisted) are Fase 04 and will plug into the same check.
 
 **Parameters (part of the decision):** presigned GET URLs expire after `3600` seconds; stream and thumbnail redirects use `inline` disposition, download uses `attachment` with the original file name.
 
@@ -260,6 +271,11 @@ _Subprojects in scope:_
 **Recommendation:** **Option A** — exactly the cycle the plan describes, with explicit retry and terminal-failure semantics.
 
 **Decision:** A (`draft → processing → ready | failed`, 3 attempts with exponential backoff, idempotent processor)
+**Libraries:** `bullmq@^6.9.1`
+
+**Revisions:**
+
+- 2026-12-23 — _Job id format (found by `/plan-resolve` while confirming the library)._ BullMQ 6.9.1 rejects custom job ids containing `:` (`Custom Id cannot contain :`). The deduplication id becomes `video-process-{videoId}`; the semantics of the decision are unchanged.
 
 ---
 
@@ -290,6 +306,35 @@ _Subprojects in scope:_
 **Recommendation:** **Option A** — the least-surprise replacement: it is still MinIO for configuration and the S3 API, so nothing else in the plan changes.
 
 **Decision:** A (`pgsty/minio:RELEASE.2026-08-04T00-00-00Z`)
+**Libraries:** — (container image only)
+
+---
+
+## TD-10: Owner Access to Videos That Are Not Ready
+
+**Scope:** Backend
+
+**Capability:** Transversal — covers: "Pré-cadastro automático do vídeo como rascunho ao iniciar o upload", "Processamento automático do vídeo após upload (extração de duração e metadados)"
+
+**Context:** Added by `/research` after `plan-validate` raised MD-1. The uploader must follow the status of a video that is still `draft`, `processing` or `failed`, while the same video's public route (`GET /videos/:slug`) must stay anonymous and hide non-ready videos (TD-07 revision). The inherited `JwtAuthGuard` (phase-02-auth/TD-02) returns `true` on `@Public()` routes without reading the token.
+
+**Options:**
+
+### Option A: Optional authentication on public routes
+- On a `@Public()` route the guard still tries to verify a `Bearer` token when one is sent: a valid token attaches `request.user`; a missing or invalid token is ignored (the request proceeds anonymously, exactly as today). `GET /videos/:slug` returns any status to the owner and only `ready` videos to everyone else.
+- **Pros:** One canonical resource URL per video for every client. No new route shape. Fully backward compatible: public routes still never answer `401`.
+- **Cons:** Touches an inherited guard (small, covered by its unit tests); handlers must treat `user` as optional.
+
+### Option B: Separate owner-only endpoint (`GET /videos/:slug/status`)
+- Keep the guard untouched; add an authenticated sub-resource that returns the status fields.
+- **Pros:** No change to Phase 02 code.
+- **Cons:** Two representations of the same video; the client must know which one to call; Phase 04 (owner editing) would add a third.
+
+**Recommendation:** **Option A** — one resource, one URL; the guard change is additive and keeps every existing behavior.
+
+**Decision:** A (optional authentication on `@Public()` routes)
+
+**Libraries:** —
 
 ---
 
@@ -306,3 +351,4 @@ _Subprojects in scope:_
 | TD-07 | Cross-layer | Streaming and Download Delivery | 302 redirect to presigned GET URL | A (302 to presigned URL; storage serves 206) |
 | TD-08 | Backend | Video Status Lifecycle and Failure Handling | draft → processing → ready \| failed | A (4 states, 3 attempts, idempotent processor) |
 | TD-09 | Repo-wide | Local S3-compatible Storage Image | `pgsty/minio` pinned | A (`pgsty/minio:RELEASE.2026-08-04T00-00-00Z`) |
+| TD-10 | Backend | Owner Access to Videos That Are Not Ready | Optional auth on public routes | A (optional authentication on `@Public()` routes) |
