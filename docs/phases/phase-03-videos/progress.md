@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 7/10 completed
+**SIs:** 8/10 completed
 
 ### SI-03.1 — Dependências, namespaces de configuração e infraestrutura no Compose
 - **Status:** completed
@@ -39,9 +39,9 @@
 - **Observations:** Fixture `test/fixtures/sample.mp4` (27 KB, 2 s, 320×240, H.264 + AAC, `+faststart`) generated inside the container with `ffmpeg -f lavfi -i testsrc ... -f lavfi -i sine ...`. `parseProbeOutput` ignores video streams flagged `attached_pic` (cover art of audio files), so an MP3 with artwork is not taken for a video.
 
 ### SI-03.8 — Worker: serviço de processamento, processor e entrypoint
-- **Status:** pending
-- **Tests:** —
-- **Observations:** —
+- **Status:** completed
+- **Tests:** 14 new passing (video-processing.service.spec: 7 unit — ready path via internal presigned URL, skip draft/ready/failed, missing video, probe failure leaves row untouched, `markFailed` guarded by status + truncation; video-processing.processor.spec: 4 unit — success, transient error rethrown without failing, last attempt marks failed and rethrows, non-video → `UnrecoverableError`; video-processing.service.integration-spec: 3 — fixture in real MinIO read by ffprobe/ffmpeg over HTTP → `ready` + thumbnail stored, non-processing untouched, text object → `UnprocessableMediaException`/`failed`); full suite 217 unit/integration + 65 e2e green; `npm run build` emits `dist/main.js` and `dist/worker.js`
+- **Observations:** BullMQ `attemptsMade` semantics checked empirically against Redis before writing the failure policy: inside `process()` it is `0, 1, 2` for a job with `attempts: 3`, so "last attempt" is `attemptsMade + 1 >= attempts`. The TypeORM options factory was extracted to `src/database/typeorm-options.ts` and reused by `AppModule` and `WorkerModule` (no duplicated connection config). `WorkerModule` imports `UsersModule`/`ChannelsModule` only to register the entities of the relation graph Video → Channel → User (otherwise `Entity metadata for Video#channel was not found`). The worker dev build writes to `dist-worker/` (`tsconfig.worker.json`) so `nest start --watch` of API and worker never delete each other's output; `dist-worker` is excluded from both tsconfigs and git. Container check: `docker compose up -d` starts `video-worker`, which logs `Video worker started — consuming queue "video-processing"`.
 
 ### SI-03.9 — Leitura, streaming, download e thumbnail
 - **Status:** pending

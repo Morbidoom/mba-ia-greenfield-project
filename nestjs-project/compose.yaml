@@ -18,6 +18,31 @@ services:
       minio:
         condition: service_started
 
+  # Consumes the video-processing queue (ffprobe/ffmpeg). Same image and code as
+  # the API, different entrypoint (src/worker.ts). It waits for `npm install`
+  # to have run in the shared volume before starting in watch mode.
+  video-worker:
+    image: streamtube-nestjs-dev
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    command:
+      [
+        "sh",
+        "-c",
+        "until [ -x node_modules/.bin/nest ]; do echo 'video-worker: waiting for npm install in nestjs-api...'; sleep 5; done; exec npm run start:worker:dev",
+      ]
+    volumes:
+      - .:/home/node/app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      minio:
+        condition: service_started
+
   db:
     image: postgres:17
     ports:
