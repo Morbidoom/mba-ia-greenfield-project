@@ -1,7 +1,7 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 6/10 completed
+**SIs:** 7/10 completed
 
 ### SI-03.1 — Dependências, namespaces de configuração e infraestrutura no Compose
 - **Status:** completed
@@ -34,9 +34,9 @@
 - **Observations:** Added a compensation not spelled out in the plan: if enqueuing fails after the video was saved as `processing`, it is marked `failed` ("Could not enqueue the processing job") — otherwise nothing would ever move it out of `processing`. Tests obliterate the test-prefixed queue in `afterAll` because no worker consumes it until SI-03.8.
 
 ### SI-03.7 — Adaptador FFmpeg (ffprobe e extração de frame)
-- **Status:** pending
-- **Tests:** —
-- **Observations:** —
+- **Status:** completed
+- **Tests:** 15/15 passing (media-probe.util.spec: 12 unit — full metadata, no audio, audio-only with cover art, missing duration/bit rate, 5 frame-rate formats, 3 timestamp cases; media-probe.service.integration-spec: 3 — real ffprobe on the fixture, real JPEG extraction, text file → `UnprocessableMediaException`); full suite 203 green
+- **Observations:** Fixture `test/fixtures/sample.mp4` (27 KB, 2 s, 320×240, H.264 + AAC, `+faststart`) generated inside the container with `ffmpeg -f lavfi -i testsrc ... -f lavfi -i sine ...`. `parseProbeOutput` ignores video streams flagged `attached_pic` (cover art of audio files), so an MP3 with artwork is not taken for a video.
 
 ### SI-03.8 — Worker: serviço de processamento, processor e entrypoint
 - **Status:** pending
