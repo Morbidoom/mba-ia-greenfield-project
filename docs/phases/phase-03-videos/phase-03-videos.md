@@ -2,9 +2,9 @@
 kind: phase
 name: phase-03-videos
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-23T13:25:53+00:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-23T13:32:32+00:00"
   docs/phases/phase-03-videos/validation.md: "2026-12-23T13:25:53+00:00"
-  docs/phases/phase-03-videos/library-refs.md: "2026-12-23T13:23:57+00:00"
+  docs/phases/phase-03-videos/library-refs.md: "2026-12-23T13:32:32+00:00"
 ---
 
 # Phase 03 — Upload e Processamento de Vídeos

@@ -1,23 +1,27 @@
 ---
 libs:
   "@nestjs/bullmq":
-    version: "^12.1.0"
+    version: "^11.0.5"
     source: "https://docs.nestjs.com/techniques/queues"
-    fetched_at: "2026-12-23T13:15:00+00:00"
+    fetched_at: "2026-12-23T13:10:00+00:00"
   bullmq:
     version: "^6.9.1"
     source: "https://docs.bullmq.io/guide/nestjs/ + installed typings (node_modules/bullmq/dist/esm)"
-    fetched_at: "2026-12-23T13:15:00+00:00"
+    fetched_at: "2026-12-23T13:10:00+00:00"
+  ioredis:
+    version: "^5.11.1"
+    source: "bullmq peerDependencies (node_modules/bullmq/package.json) + https://docs.bullmq.io/guide/nestjs/"
+    fetched_at: "2026-12-23T13:31:00+00:00"
   "@aws-sdk/client-s3":
     version: "^3.1196.0"
     source: "https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/migrate-s3.html + installed typings"
-    fetched_at: "2026-12-23T13:15:00+00:00"
+    fetched_at: "2026-12-23T13:10:00+00:00"
   "@aws-sdk/s3-request-presigner":
     version: "^3.1196.0"
     source: "https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/migrate-s3.html + installed typings"
-    fetched_at: "2026-12-23T13:15:00+00:00"
+    fetched_at: "2026-12-23T13:10:00+00:00"
 sources_mtime:
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T13:19:56+00:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T13:32:02+00:00"
 ---
 
 # phase-03-videos — Library References
@@ -26,7 +30,7 @@ Distilled docs for libraries decided in this phase. Versions are the ones resolv
 
 ## @nestjs/bullmq
 
-**Maps to:** `phase-03-videos/TD-01`, `phase-03-videos/TD-04`. Peer range: `@nestjs/common`/`@nestjs/core` `^10 || ^11 || ^12`, `bullmq` `^3 || ^4 || ^5 || ^6` — compatible with the project's NestJS 11.
+**Maps to:** `phase-03-videos/TD-01`, `phase-03-videos/TD-04`. Pinned to the **11.x** line: `@nestjs/bullmq@12` ships as ESM-only (`"type": "module"`) and cannot be `require`d by the project's CommonJS build/Jest (`SyntaxError: Unexpected token 'export'`). `11.0.5` peers: `@nestjs/common`/`@nestjs/core` `^10 || ^11`, `bullmq` `^3 || ^4 || ^5 || ^6`.
 
 ### Root connection (async, from a `registerAs` factory)
 
@@ -71,6 +75,10 @@ export class VideoProcessingProcessor extends WorkerHost {
 - `UnrecoverableError` (`import { UnrecoverableError } from 'bullmq'`) — throwing it from `process()` fails the job immediately, skipping the remaining attempts.
 - `Queue.getJob(jobId)` returns the stored job (used by integration tests to assert the enqueue).
 - Custom `jobId` restrictions (verified in `bullmq/dist/cjs/classes/job.js` of 6.9.1): it **cannot be an integer** and **cannot contain `:`** (`Error: Custom Id cannot contain :`). The plan uses `video-process-{videoId}`.
+
+## ioredis
+
+**Maps to:** `phase-03-videos/TD-01`. In `bullmq@6` the Redis client is an **optional peer dependency** (`ioredis`, `redis` or `pg` backends). Without it, creating a `Queue`/`Worker` with plain `connection: { host, port }` options fails with `BullMQ could not load the optional 'ioredis' package`. Installing `ioredis` keeps the documented `connection` options working unchanged.
 
 ## @aws-sdk/client-s3
 

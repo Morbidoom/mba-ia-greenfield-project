@@ -43,7 +43,11 @@ _Subprojects in scope:_
 **Recommendation:** **Option A (BullMQ on Redis)** — official NestJS integration, retries/backoff/deduplication out of the box, and a dedicated, lightweight queue container that satisfies the architecture's "Message Queue" box without overloading PostgreSQL.
 
 **Decision:** A (BullMQ on Redis)
-**Libraries:** `@nestjs/bullmq@^12.1.0`, `bullmq@^6.9.1`
+**Libraries:** `@nestjs/bullmq@^11.0.5`, `bullmq@^6.9.1`, `ioredis@^5.11.1`
+
+**Revisions:**
+
+- 2026-12-23 — _Library line (found while implementing SI-03.4)._ `@nestjs/bullmq@12.x` is published as ESM-only (`"type": "module"`), which the project's CommonJS build and Jest runtime cannot load. The 11.x line (`^11.0.5`) has the same API, supports NestJS 11 and `bullmq@^6`. `bullmq@6` made the Redis client an optional peer dependency, so `ioredis@^5.11.1` is installed explicitly. The decision (BullMQ on Redis) is unchanged.
 
 ---
 
@@ -141,7 +145,7 @@ _Subprojects in scope:_
 **Recommendation:** **Option A** — a standalone NestJS context in its own container gives real isolation and independent scaling while keeping dependency injection and all project conventions.
 
 **Decision:** A (separate `video-worker` Compose service, NestJS standalone context, same codebase/image)
-**Libraries:** `@nestjs/bullmq@^12.1.0`
+**Libraries:** `@nestjs/bullmq@^11.0.5`
 
 ---
 

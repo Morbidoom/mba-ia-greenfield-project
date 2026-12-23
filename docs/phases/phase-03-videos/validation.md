@@ -4,8 +4,8 @@ name: phase-03-videos
 status: clean
 issue_count: 0
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-23T13:25:53+00:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T13:19:56+00:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-23T13:32:32+00:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T13:32:02+00:00"
 issues:
   - id: DG-1
     category: dependency_gap

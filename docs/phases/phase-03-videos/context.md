@@ -3,8 +3,8 @@ kind: phase
 name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-23T12:47:55+00:00"
-  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T13:19:56+00:00"
-  docs/phases/phase-03-videos/library-refs.md: "2026-12-23T13:23:57+00:00"
+  docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T13:32:02+00:00"
+  docs/phases/phase-03-videos/library-refs.md: "2026-12-23T13:32:32+00:00"
   docs/decisions/technical-decisions-phase-02-auth.md: "2026-12-23T12:48:32+00:00"
   docs/decisions/technical-decisions-phase-01-configuracao-base.md: "2026-12-23T12:48:32+00:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-23T12:48:32+00:00"
@@ -45,10 +45,10 @@ sources_mtime:
 
 | Ref | Source | Scope | Topic | Status | Decision | Libraries |
 |-----|--------|-------|-------|--------|----------|-----------|
-| phase-03-videos/TD-01 | technical-decisions-phase-03-videos.md | Backend | Message Queue Technology | decided | A (BullMQ on Redis) | @nestjs/bullmq@^12.1.0, bullmq@^6.9.1 |
+| phase-03-videos/TD-01 | technical-decisions-phase-03-videos.md | Backend | Message Queue Technology | decided | A (BullMQ on Redis) | @nestjs/bullmq@^11.0.5, bullmq@^6.9.1, ioredis@^5.11.1 |
 | phase-03-videos/TD-02 | technical-decisions-phase-03-videos.md | Cross-layer | Upload Strategy for Files up to 10GB | decided | A (S3 multipart upload with presigned part URLs) | @aws-sdk/client-s3@^3.1196.0, @aws-sdk/s3-request-presigner@^3.1196.0 |
 | phase-03-videos/TD-03 | technical-decisions-phase-03-videos.md | Backend | Object Storage Usage — Client Library, Buckets and Keys | decided | A (AWS SDK v3, single private bucket, `videos/{videoId}/...` keys, internal + public endpoints) | @aws-sdk/client-s3@^3.1196.0, @aws-sdk/s3-request-presigner@^3.1196.0 |
-| phase-03-videos/TD-04 | technical-decisions-phase-03-videos.md | Backend | Video Worker Runtime | decided | A (separate `video-worker` Compose service, NestJS standalone context, same codebase/image) | @nestjs/bullmq@^12.1.0 |
+| phase-03-videos/TD-04 | technical-decisions-phase-03-videos.md | Backend | Video Worker Runtime | decided | A (separate `video-worker` Compose service, NestJS standalone context, same codebase/image) | @nestjs/bullmq@^11.0.5 |
 | phase-03-videos/TD-05 | technical-decisions-phase-03-videos.md | Backend | Metadata Extraction and Thumbnail Generation | decided | A (direct `ffprobe`/`ffmpeg` over presigned GET URL) | — (system `ffmpeg`) |
 | phase-03-videos/TD-06 | technical-decisions-phase-03-videos.md | Cross-layer | Unique Video URL Strategy | decided | A (11-char base62 random slug, unique index + retry) | — |
 | phase-03-videos/TD-07 | technical-decisions-phase-03-videos.md | Cross-layer | Streaming and Download Delivery | decided | A (302 redirect to presigned GET URL; storage serves `206 Partial Content`) | @aws-sdk/s3-request-presigner@^3.1196.0 |
@@ -80,7 +80,9 @@ _Source files:_
 
 **Recommendation:** Option A (BullMQ on Redis) — official NestJS integration, retries/backoff/deduplication out of the box, and a dedicated, lightweight queue container that satisfies the architecture's "Message Queue" box without overloading PostgreSQL.
 
-**Libraries:** `@nestjs/bullmq@^12.1.0`, `bullmq@^6.9.1`
+**Libraries:** `@nestjs/bullmq@^11.0.5`, `bullmq@^6.9.1`, `ioredis@^5.11.1`
+
+**Revisions:** 2026-12-23 — `@nestjs/bullmq@12` is ESM-only; pinned to the CommonJS 11.x line; `ioredis` added as BullMQ 6's Redis client.
 
 ### phase-03-videos/TD-02
 
@@ -98,7 +100,7 @@ _Source files:_
 
 **Recommendation:** Option A — a standalone NestJS context in its own container gives real isolation and independent scaling while keeping dependency injection and all project conventions.
 
-**Libraries:** `@nestjs/bullmq@^12.1.0`
+**Libraries:** `@nestjs/bullmq@^11.0.5`
 
 ### phase-03-videos/TD-05
 
