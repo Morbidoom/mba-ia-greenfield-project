@@ -3,19 +3,19 @@ libs:
   "@nestjs/bullmq":
     version: "^12.1.0"
     source: "https://docs.nestjs.com/techniques/queues"
-    fetched_at: "2026-12-23T13:30:00+00:00"
+    fetched_at: "2026-12-23T13:15:00+00:00"
   bullmq:
     version: "^6.9.1"
     source: "https://docs.bullmq.io/guide/nestjs/ + installed typings (node_modules/bullmq/dist/esm)"
-    fetched_at: "2026-12-23T13:30:00+00:00"
+    fetched_at: "2026-12-23T13:15:00+00:00"
   "@aws-sdk/client-s3":
     version: "^3.1196.0"
     source: "https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/migrate-s3.html + installed typings"
-    fetched_at: "2026-12-23T13:30:00+00:00"
+    fetched_at: "2026-12-23T13:15:00+00:00"
   "@aws-sdk/s3-request-presigner":
     version: "^3.1196.0"
     source: "https://docs.aws.amazon.com/sdk-for-javascript/v3/developer-guide/migrate-s3.html + installed typings"
-    fetched_at: "2026-12-23T13:30:00+00:00"
+    fetched_at: "2026-12-23T13:15:00+00:00"
 sources_mtime:
   docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T13:19:56+00:00"
 ---

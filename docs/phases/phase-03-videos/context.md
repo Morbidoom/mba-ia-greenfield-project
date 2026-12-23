@@ -4,7 +4,7 @@ name: phase-03-videos
 sources_mtime:
   docs/project-plan.md: "2026-12-23T12:47:55+00:00"
   docs/decisions/technical-decisions-phase-03-videos.md: "2026-12-23T13:19:56+00:00"
-  docs/phases/phase-03-videos/library-refs.md: "2026-12-23T13:20:34+00:00"
+  docs/phases/phase-03-videos/library-refs.md: "2026-12-23T13:23:57+00:00"
   docs/decisions/technical-decisions-phase-02-auth.md: "2026-12-23T12:48:32+00:00"
   docs/decisions/technical-decisions-phase-01-configuracao-base.md: "2026-12-23T12:48:32+00:00"
   docs/decisions/technical-decisions-openapi-docs-nestjs.md: "2026-12-23T12:48:32+00:00"

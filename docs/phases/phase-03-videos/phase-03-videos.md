@@ -2,9 +2,9 @@
 kind: phase
 name: phase-03-videos
 sources_mtime:
-  docs/phases/phase-03-videos/context.md: "2026-12-23T13:20:34+00:00"
+  docs/phases/phase-03-videos/context.md: "2026-12-23T13:25:53+00:00"
   docs/phases/phase-03-videos/validation.md: "2026-12-23T13:20:34+00:00"
-  docs/phases/phase-03-videos/library-refs.md: "2026-12-23T13:20:34+00:00"
+  docs/phases/phase-03-videos/library-refs.md: "2026-12-23T13:23:57+00:00"
 ---
 
 # Phase 03 — Upload e Processamento de Vídeos
@@ -19,7 +19,7 @@ Entregar o ciclo completo do vídeo no backend: pré-cadastro como rascunho, upl
 
 ### SI-03.1 — Dependências, namespaces de configuração e infraestrutura no Compose
 
-**Description:** Instala as libs da fase, cria os namespaces `storage` e `queue` seguindo o padrão `registerAs` da Fase 01 e adiciona MinIO, Redis e o worker ao `compose.yaml`, com FFmpeg na imagem de desenvolvimento.
+**Description:** Instala as libs da fase, cria os namespaces `storage` e `queue` seguindo o padrão `registerAs` da Fase 01 e adiciona MinIO e Redis ao `compose.yaml`, com FFmpeg na imagem de desenvolvimento (o serviço `video-worker` entra no SI-03.8, junto com o entrypoint que ele executa).
 
 **Technical actions:**
 
@@ -27,7 +27,7 @@ Entregar o ciclo completo do vídeo no backend: pré-cadastro como rascunho, upl
 2. Criar `src/config/storage.config.ts` — `registerAs('storage', ...)` com `S3_ENDPOINT` (default `http://minio:9000`), `S3_PUBLIC_ENDPOINT` (default `http://localhost:9000`), `S3_REGION` (default `us-east-1`), `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_BUCKET` (default `streamtube-videos`), `S3_PRESIGNED_URL_EXPIRATION_SECONDS` (default `3600`) (per `phase-03-videos/TD-03`, `phase-03-videos/TD-07`)
 3. Criar `src/config/queue.config.ts` — `registerAs('queue', ...)` com `REDIS_HOST` (default `redis`), `REDIS_PORT` (default `6379`), `QUEUE_PREFIX` (default `streamtube`) (per `phase-03-videos/TD-01`)
 4. Atualizar `src/config/env.validation.ts` (Joi: `S3_ACCESS_KEY`/`S3_SECRET_KEY` obrigatórios, demais com default) e `.env.example`; registrar os dois namespaces no `ConfigModule.forRoot` do `AppModule`
-5. Atualizar `compose.yaml` — serviços `minio` (`pgsty/minio:RELEASE.2026-08-04T00-00-00Z`, `server /data --console-address ":9001"`, portas 9000/9001, volume nomeado, CORS liberado para desenvolvimento), `redis` (`redis:7-alpine`, AOF, healthcheck `redis-cli ping`), `video-worker` (mesma imagem da API, entrypoint do worker); `nestjs-api` passa a depender de `minio` e `redis`; `Dockerfile.dev` instala `ffmpeg` (per `phase-03-videos/TD-04`, `phase-03-videos/TD-05`, `phase-03-videos/TD-09`)
+5. Atualizar `compose.yaml` — serviços `minio` (`pgsty/minio:RELEASE.2026-08-04T00-00-00Z`, `server /data --console-address ":9001"`, portas 9000/9001, volume nomeado, CORS liberado para desenvolvimento), `redis` (`redis:7-alpine`, AOF, healthcheck `redis-cli ping`); `nestjs-api` passa a depender de `minio` e `redis`; `Dockerfile.dev` instala `ffmpeg` (per `phase-03-videos/TD-05`, `phase-03-videos/TD-09`)
 
 **Tests:**
 
@@ -39,7 +39,7 @@ Entregar o ciclo completo do vídeo no backend: pré-cadastro como rascunho, upl
 
 **Acceptance criteria:**
 
-- `docker compose up -d` sobe `nestjs-api`, `db`, `mailpit`, `minio`, `redis` e `video-worker`; `docker compose exec redis redis-cli ping` retorna `PONG`
+- `docker compose up -d` sobe `nestjs-api`, `db`, `mailpit`, `minio` e `redis`; `docker compose exec redis redis-cli ping` retorna `PONG`; `ffmpeg -version` funciona dentro de `nestjs-api`
 - Subir a aplicação sem `S3_ACCESS_KEY` falha na validação Joi do bootstrap
 - A suíte existente (unit, integration, e2e) continua verde
 
@@ -224,7 +224,7 @@ Entregar o ciclo completo do vídeo no backend: pré-cadastro como rascunho, upl
 1. Criar `src/video-processing/video-processing.service.ts` — `process(videoId)` (só age em `processing`; ffprobe pela URL pré-assinada interna; thumbnail; `putObject`; grava duração, dimensões, `metadata`, `thumbnail_key`, `processed_at`, `status = ready`) e `markFailed(videoId, reason)` (per `phase-03-videos/TD-05`, `phase-03-videos/TD-08`)
 2. Criar `src/video-processing/video-processing.processor.ts` — `@Processor(VIDEO_PROCESSING_QUEUE)` estendendo `WorkerHost`; `UnprocessableMediaException` → `markFailed` + `UnrecoverableError`; última tentativa → `markFailed` + rethrow; demais erros → rethrow para retry (per `phase-03-videos/TD-08`)
 3. Criar `src/video-processing/video-processing.module.ts` e `src/worker.module.ts` (config, TypeORM, `QueueModule`, `StorageModule`, `VideoProcessingModule` — sem controllers) (per `phase-03-videos/TD-04`)
-4. Criar `src/worker.ts` (`NestFactory.createApplicationContext(WorkerModule)` + `enableShutdownHooks`), `tsconfig.worker.json` (saída em `dist-worker/` para não colidir com o watch da API) e scripts `start:worker`/`start:worker:dev`; `video-worker` no Compose roda `start:worker:dev` (per `phase-03-videos/TD-04`)
+4. Criar `src/worker.ts` (`NestFactory.createApplicationContext(WorkerModule)` + `enableShutdownHooks`), `tsconfig.worker.json` (saída em `dist-worker/` para não colidir com o watch da API) e scripts `start:worker`/`start:worker:dev`; adicionar o serviço `video-worker` ao `compose.yaml` (mesma imagem da API, aguarda `node_modules` e roda `start:worker:dev`, depende de `db`, `redis` e `minio`) (per `phase-03-videos/TD-04`)
 
 **Tests:**
 

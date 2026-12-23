@@ -1,12 +1,12 @@
 # phase-03-videos — Progress
 
 **Status:** in_progress
-**SIs:** 0/10 completed
+**SIs:** 1/10 completed
 
 ### SI-03.1 — Dependências, namespaces de configuração e infraestrutura no Compose
-- **Status:** pending
-- **Tests:** —
-- **Observations:** —
+- **Status:** completed
+- **Tests:** 8/8 passing (env.validation.integration-spec.ts: 4 new storage/queue cases + 4 existing); full suite 148 unit/integration + 52 e2e green
+- **Observations:** Libraries were already installed during /plan-resolve (package.json/package-lock committed there). The `video-worker` Compose service was moved to SI-03.8 in the plan before implementation, because its entrypoint (`src/worker.ts`) only exists there. `nestjs-api` now has `image: streamtube-nestjs-dev` so the worker service (SI-03.8) reuses the same built image instead of building it twice.
 
 ### SI-03.2 — StorageModule (adaptador S3)
 - **Status:** pending

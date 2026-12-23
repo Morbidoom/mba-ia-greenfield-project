@@ -3,6 +3,7 @@ services:
     build: 
       context: .
       dockerfile: Dockerfile.dev
+    image: streamtube-nestjs-dev
     ports:
       - 3000:3000
     volumes:
@@ -11,6 +12,10 @@ services:
       db:
         condition: service_healthy
       mailpit:
+        condition: service_started
+      redis:
+        condition: service_healthy
+      minio:
         condition: service_started
 
   db:
@@ -33,4 +38,37 @@ services:
       - "1025:1025"
       - "8025:8025"
 
+  # S3-compatible object storage (videos and thumbnails). Upstream minio/minio
+  # images are no longer published; pgsty/minio is the community fork with the
+  # same CLI, env vars and S3 API (see technical-decisions-phase-03-videos TD-09).
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    environment:
+      - MINIO_ROOT_USER=streamtube
+      - MINIO_ROOT_PASSWORD=streamtube-secret
+      # Browsers upload parts straight to MinIO (presigned URLs) in development.
+      - MINIO_API_CORS_ALLOW_ORIGIN=*
+    volumes:
+      - minio-data:/data
 
+  # Queue broker for BullMQ (video processing jobs).
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  minio-data:
+  redis-data:
